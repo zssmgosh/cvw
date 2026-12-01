@@ -50,14 +50,21 @@ module vdecoder import cvw::*;  #(parameter cvw_t P) (
   output logic [4:0]  VOpClassD,                // execution block requirement for EU, VOPCLASS_* below
   output logic [6:0]  VLSModeD,                 // addressing modes for load/store
   output logic        VReductionD,              // instr is a reduction op
+  output logic        Vs1EnD, Vs2EnD,           // vs1/vs2 field is a vector register, not scalar or imm
+  output logic        DirectReadD,              // vector instr requiring direct bank access (e.g. vrgather/vcompress)
   output logic [2:0]  VdEEWD, Vs2EEWD, Vs1EEWD, // log2(EEW) of Vd/Vs2/Vs1: 000 1b (mask), 011 8b ... 110 64b
+  output logic        VMaskedD,                 // v0 masks the vd write (vm=0 and v0 is not an operand)
+  output logic [1:0]  VWriteElementsD,          // vd elements written: 00 below vl, 01 element 0, 10 mask result, 11 whole register
   output logic [1:0]  VALUSrcAD,
   output logic        VALUSrcBD,
   output logic        VALUResultSrcD,
   output logic [2:0]  VALUSelectD,
   output logic        VSubD,
-  output logic [1:0]  VLaneSelectD,             // vlane result: 00 valu, 01 vmul, 10 move, 11 shift
+  output logic        VRSubD,
+  output logic [2:0]  VLaneSelectD,             // vlane result: 00 valu, 01 vmul, 10 move, 11 shift
   output logic [1:0]  VShiftSelectD,            // vlane shift: 00 sll, 10 srl, 11 sra
+  output logic [1:0]  VMulSelectD,              // vmul result: 00 vmul, 01 vmulh, 10 vwmul
+  output logic [1:0]  VMulSignD,                // vmul signedness: {vs1 signed, vs2 signed}
   output logic        IllegalVPUInstrD,
   output logic        VsetD,                    // vsetvli, vsetivli, or vsetvl
   output logic        VsetvlD,                  // vsetvl: vtype comes from rs2 rather than an immediate
@@ -548,25 +555,29 @@ module vdecoder import cvw::*;  #(parameter cvw_t P) (
   assign {VRegWriteD, VWriteIntD, VWriteFPD, VsetD, VALUResultSrcD, VALUSrcBD, IllegalVEncodingD} = VControlsD;
   assign IllegalVPUInstrD = IllegalVEncodingD | IllegalVOperandD;
   assign VALUOpD = (OPIVVD | OPIVXD | OPIVID);
-  assign VSubD = Funct6D == 6'b000010 & VALUOpD; //***Update this later for vrsub
+  assign VSubD  = ((Funct6D == 6'b000010) | (Funct6D == 6'b000111)) & VALUOpD;
+  assign VRSubD = (Funct6D == 6'b000011) & VALUOpD;
   // VALU decoder
   always_comb begin
     VALUSelectD = 3'b000;
     if (VALUOpD)
       case (Funct6D)
+        6'b000111: VALUSelectD = 3'b010; // vmax
         6'b001001: VALUSelectD = 3'b101; // vand
         6'b001010: VALUSelectD = 3'b011; // vor
+        6'b001011: VALUSelectD = 3'b100; // vxor
         default:   VALUSelectD = 3'b000;
       endcase
   end
 
-  // lane result select: 00 for alu, 01 for vmul, 10 for move, 11 for shift
+  // lane result select: 000 for alu, 001 for vmul, 010 for move, 011 for shift, 100 for slide
   always_comb begin
     case (VOpClassD)
-      VOPCLASS_MUL: VLaneSelectD = 2'b01;
-      VOPCLASS_MOVE: VLaneSelectD = 2'b10; //***SK: VOPCLASS_MOVE includes more than vmv.v.v/vmv.v.x. vmerge, mask logicals, vredand/or/xor, and vmvr.v
-      VOPCLASS_SHIFT: VLaneSelectD = 2'b11; // vsll, vsrl, vsra, vssrl, vssra
-      default:      VLaneSelectD = 2'b00;
+      VOPCLASS_MUL: VLaneSelectD = 3'b001;
+      VOPCLASS_MOVE: VLaneSelectD = 3'b010; //***SK: VOPCLASS_MOVE includes more than vmv.v.v/vmv.v.x. vmerge, mask logicals, vredand/or/xor, and vmvr.v
+      VOPCLASS_SHIFT: VLaneSelectD = 3'b011; // vsll, vsrl, vsra, vssrl, vssra
+      VOPCLASS_SLIDE: VLaneSelectD = 3'b100; // vslideup, vslidedown, vslide1up, vslide1down
+      default:      VLaneSelectD = 3'b000;
     endcase
   end
 
@@ -576,8 +587,19 @@ module vdecoder import cvw::*;  #(parameter cvw_t P) (
   assign VShiftRightD  = (Funct6D[5:2] == 4'b1010);         // vsrl, vsra, vssrl, vssra
   assign VShiftSelectD = {VShiftRightD, VShiftRightD & Funct6D[0]};  // arithmetic is the LSB of funct6
 
+  // vmul controls
+  // OPM only: vsmul (OPIVV/OPIVX) shares funct6 100111 with vmulh
+  logic VMulOpD;
+  assign VMulOpD     = OPMVVD | OPMVXD;
+  assign VMulSelectD = {VMulOpD & (Funct6D[5:3] == 3'b111),                                  // vwmul* (and vwmacc*)
+                        VMulOpD & (Funct6D[5:2] == 4'b1001) & (Funct6D[1:0] != 2'b01)};      // vmulh, vmulhu, vmulhsu
+
+  // signedness of vs1 (or rs1) and vs2
+  // vmulhu 00, vmul 01, vmulhsu 10, vmulh 11, others flavors are unsigned. This does not handle widening multiplies yet
+  assign VMulSignD = (VMulOpD & (Funct6D[5:2] == 4'b1001)) ? {Funct6D[1] & Funct6D[0], Funct6D[1]} : 2'b00;
+
   // Reserved operands: element width, group size and alignment, and overlap
-  logic VdEnD, Vs2EnD, Vs1EnD;                     // a vector register is used as an operand
+  logic VdEnD;                                     // a vector register is used as an operand
   logic VScalarMoveD;                              // vmv.s.x, vfmv.s.f, vmv.x.s, vfmv.f.s: element 0 only
   logic VWholeRegD;                                // vmv<nr>r.v, vl<nr>r.v, vs<nr>r.v
   logic VdNoOverlapD;                              // vd may not overlap a source, nor v0 when masked
@@ -588,8 +610,18 @@ module vdecoder import cvw::*;  #(parameter cvw_t P) (
   assign Vs1EnD = (OPIVVD | OPMVVD | OPFVVD) & ~VUnaryD;
   assign VScalarMoveD = (OPMVXD | OPFVFD) & (Funct6D == 6'b010000) | VUnaryWriteIntD | VUnaryWriteFPD;
   assign VWholeRegD   = OPIVID & (Funct6D == 6'b100111) | VLSModeD[6];
+  assign DirectReadD  = (VOpClassD == VOPCLASS_GATHER) | (VOpClassD == VOPCLASS_COMPRESS);
   assign VdNoOverlapD = (VOpClassD == VOPCLASS_GATHER) | (VOpClassD == VOPCLASS_COMPRESS) |
                         (VOpClassD == VOPCLASS_MASK) | (VOpClassD == VOPCLASS_SLIDE) & ~Funct6D[0];   // slideups
+
+  // v0 is an operand of vadc, vsbc, vmerge, and vfmerge and not a mask
+  logic V0OperandD;
+  assign V0OperandD = (OPIVVD | OPIVXD | OPIVID) & ((Funct6D == 6'b010000) | (Funct6D == 6'b010010) | (Funct6D == 6'b010111)) |
+                      OPFVFD & (Funct6D == 6'b010111);
+  assign VMaskedD = ~VMD & ~V0OperandD;
+  assign VWriteElementsD = VWholeRegD                   ? 2'b11 :
+                           (VdEEWD == 3'b000)           ? 2'b10 :
+                           (VReductionD | VScalarMoveD) ? 2'b01 : 2'b00;
 
   vreserved #(P) vreserved(.SewD, .VlmulD(VTYPED[2:0]), .VdD, .Vs2D, .Vs1D, .VdEEWD, .Vs2EEWD, .Vs1EEWD,
     .VdEnD, .Vs2EnD, .Vs1EnD, .VReductionD, .VScalarMoveD, .VWholeRegD, .NfD(VLoadStoreD ? NfD : Vs1D[2:0]),
