@@ -22,6 +22,7 @@ module specialcase import fpu_pkg::*;  #(parameter fpu_t P) (
   input  logic                 XNaN, YNaN, ZNaN,  // are the inputs NaN
   input  logic [2:0]           Frm,               // rounding mode
   input  logic [P.FMTBITS-1:0] OutFmt,            // output format
+  input  logic                 ToBf16,            // BF16 result: computed as a single, trimmed at the end
   input  logic                 InfIn,             // are any inputs infinity
   input  logic                 NaNIn,             // are any input NaNs
   input  logic                 XInf, YInf,        // are X or Y infinity
@@ -242,6 +243,11 @@ module specialcase import fpu_pkg::*;  #(parameter fpu_t P) (
   // calculate if the overflow result should be selected (Inf inputs give Inf, except x/Inf = 0)
   assign SelOfRes = Overflow | DivByZero | (InfIn & ~(YInf & DivOp));
 
+  localparam BF16_SHIFT = P.S_NF - P.BF16_NF;
+  logic [P.FLEN-1:0] Bf16UfRes;
+  if (P.ZVFBFMIN_SUPPORTED) assign Bf16UfRes = {UfRes[P.FLEN-1:P.S_LEN-1], (P.S_LEN-BF16_SHIFT-2)'(0), UfRes[0], BF16_SHIFT'(0)};
+  else                      assign Bf16UfRes = UfRes;
+
   // output infinity with result sign if divide by zero
   if (P.IEEE754)
     always_comb
@@ -250,13 +256,13 @@ module specialcase import fpu_pkg::*;  #(parameter fpu_t P) (
       else if (ZNaN & FmaOp)         PostProcRes = ZNaNRes;
       else if (Invalid)              PostProcRes = InvalidRes;
       else if (SelOfRes)             PostProcRes = OfRes;
-      else if (KillRes)              PostProcRes = UfRes;
+      else if (KillRes)              PostProcRes = ToBf16 ? Bf16UfRes : UfRes;
       else                           PostProcRes = NormRes;
   else
     always_comb
       if (NaNIn | Invalid)           PostProcRes = InvalidRes;
       else if (SelOfRes)             PostProcRes = OfRes;
-      else if (KillRes)              PostProcRes = UfRes;
+      else if (KillRes)              PostProcRes = ToBf16 ? Bf16UfRes : UfRes;
       else                           PostProcRes = NormRes;
 
   ///////////////////////////////////////////////////////////////////////////////////////

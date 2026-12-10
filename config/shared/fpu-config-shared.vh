@@ -29,6 +29,8 @@ localparam FPU_H_NE = 32'd5;
 localparam FPU_H_NF = 32'd10;
 localparam FPU_H_BIAS = 32'd15;
 localparam FPU_H_FMT = 2'd2;
+localparam FPU_BF16_NF = 32'd7;
+localparam FPU_BF16_FMT = 2'd3;
 
 // Floating point length FLEN and number of exponent (NE) and fraction (NF) bits (for longest format supported)
 localparam FPU_FLEN = FPU_Q_SUPPORTED ? FPU_Q_LEN  : FPU_D_SUPPORTED ? FPU_D_LEN  : FPU_S_LEN;
@@ -101,6 +103,8 @@ localparam fpu_pkg::fpu_t FP = '{
   ZFH_SUPPORTED  : FPU_ZFH_SUPPORTED,
   ZFA_SUPPORTED  : FPU_ZFA_SUPPORTED,
   ROUND_TO_ODD_SUPPORTED : FPU_ROUND_TO_ODD_SUPPORTED,
+  ZVFBFMIN_SUPPORTED : FPU_ZVFBFMIN_SUPPORTED,
+  ZVFBFWMA_SUPPORTED : FPU_ZVFBFWMA_SUPPORTED,
   IDIV_ON_FPU    : FPU_IDIV_ON_FPU,
   RADIX          : FPU_RADIX,
   DIVCOPIES      : FPU_DIVCOPIES,
@@ -124,6 +128,8 @@ localparam fpu_pkg::fpu_t FP = '{
   H_NF           : FPU_H_NF,
   H_BIAS         : FPU_H_BIAS,
   H_FMT          : FPU_H_FMT,
+  BF16_NF        : FPU_BF16_NF,
+  BF16_FMT       : FPU_BF16_FMT,
   FLEN           : FPU_FLEN,
   LOGFLEN        : FPU_LOGFLEN,
   NE             : FPU_NE,

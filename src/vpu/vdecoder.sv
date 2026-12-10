@@ -122,7 +122,11 @@ module vdecoder import cvw::*;  #(parameter cvw_t P) (
 
   // vtype element width
   logic [2:0] SewD;                      // log2(SEW)
+  logic       Bf16SewD;                  // BF16 converts are legal: Zvfbfmin and SEW = 16
   assign SewD = 3'd3 + VTYPED[5:3];
+  assign Bf16SewD = P.ZVFBFMIN_SUPPORTED & (SewD == 3'd4);
+  logic       Bf16WmaD;                  // vfwmaccbf16 is legal: Zvfbfwma and SEW = 16
+  assign Bf16WmaD = P.ZVFBFWMA_SUPPORTED & Bf16SewD;
 
   // Vls width field to element width
   always_comb begin
@@ -294,7 +298,7 @@ module vdecoder import cvw::*;  #(parameter cvw_t P) (
         3'b100:  ValidFunct6D = 8'b0001_0001;   // 7:- 6:- 5:- 4:vfmul 3:- 2:- 1:- 0:vfdiv
         3'b101:  ValidFunct6D = 8'b1111_1111;   // 7:vfnmsac 6:vfmsac 5:vfnmacc 4:vfmacc 3:vfnmsub 2:vfmsub 1:vfnmadd 0:vfmadd
         3'b110:  ValidFunct6D = 8'b0101_1111;   // 7:- 6:vfwsub.w 5:- 4:vfwadd.w 3:vfwredosum 2:vfwsub 1:vfwredusum 0:vfwadd
-        3'b111:  ValidFunct6D = 8'b1111_0001;   // 7:vfwnmsac 6:vfwmsac 5:vfwnmacc 4:vfwmacc 3:- 2:- 1:- 0:vfwmul
+        3'b111:  ValidFunct6D = {4'b1111, Bf16WmaD, 3'b001};   // 7:vfwnmsac 6:vfwmsac 5:vfwnmacc 4:vfwmacc 3:vfwmaccbf16 2:- 1:- 0:vfwmul
         default: ValidFunct6D = 8'b0000_0000;
       endcase
     else if (OPFVFD)
@@ -474,11 +478,11 @@ module vdecoder import cvw::*;  #(parameter cvw_t P) (
       VUnaryControlsD = {VOPCLASS_FMISC,    `VOPERANDW'b0_00_00_00};                                               // vfmv.f.s
     end else if (OPFVVD & (Funct6D == 6'b010010)) begin   // VFUNARY0
       case (Vs1D[4:3])
-      // 7:rtz.x 6:rtz.xu 5:- 4:f.f 3:f.x 2:f.xu 1:x.f 0:xu.f
-        2'b00:   begin ValidCvtD = 8'b1100_1111; VUnaryControlsD = {VOPCLASS_FCVT,     `VOPERANDW'b0_00_00_00}; end // vfcvt
-        2'b01:   begin ValidCvtD = 8'b1101_1111; VUnaryControlsD = {VOPCLASS_FCVT,     `VOPERANDW'b0_01_00_00}; end // vfwcvt
-        2'b10:   begin ValidCvtD = 8'b1111_1111; VUnaryControlsD = {VOPCLASS_FCVT,     `VOPERANDW'b0_00_01_00}; end // vfncvt
-        default: ;                                                                                     // reserved width group
+      // 7:rtz.x 6:rtz.xu 5:bf16 4:f.f 3:f.x 2:f.xu 1:x.f 0:xu.f
+        2'b00:   begin ValidCvtD = 8'b1100_1111;                VUnaryControlsD = {VOPCLASS_FCVT,     `VOPERANDW'b0_00_00_00}; end // vfcvt
+        2'b01:   begin ValidCvtD = {2'b11, Bf16SewD, 5'b11111}; VUnaryControlsD = {VOPCLASS_FCVT,     `VOPERANDW'b0_01_00_00}; end // vfwcvt, vfwcvtbf16
+        2'b10:   begin ValidCvtD = 8'b1111_1111;                VUnaryControlsD = {VOPCLASS_FCVT,     `VOPERANDW'b0_00_01_00}; end // vfncvt
+        2'b11:   begin ValidCvtD = {2'b00, Bf16SewD, 5'b00000}; VUnaryControlsD = {VOPCLASS_FCVT,     `VOPERANDW'b0_00_01_00}; end // vfncvtbf16
       endcase
       ValidUnaryD = ValidCvtD[Vs1D[2:0]];
     end else if (OPFVVD & (Funct6D == 6'b010011)) begin   // VFUNARY1

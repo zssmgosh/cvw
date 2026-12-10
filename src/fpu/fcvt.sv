@@ -66,7 +66,7 @@ module fcvt import fpu_pkg::*;  #(parameter fpu_t P) (
   if (P.FPSIZES == 2)
     assign OutFmt = IntToFp ? Fmt : (OpCtrl[1:0] == P.FMT);
   else if (P.FPSIZES == 3 | P.FPSIZES == 4)
-    assign OutFmt = IntToFp ? Fmt : OpCtrl[1:0];
+    assign OutFmt = IntToFp ? Fmt : (P.ZVFBFMIN_SUPPORTED & ~ToInt & (OpCtrl[1:0] == P.BF16_FMT)) ? P.S_FMT : OpCtrl[1:0];
 
   ///////////////////////////////////////////////////////////////////////////
   // negation
@@ -187,7 +187,7 @@ module fcvt import fpu_pkg::*;  #(parameter fpu_t P) (
   //          - shift left by CalcExp - essentially shifting until the unbiased exponent = 0
   //              - don't shift if supposed to shift right (underflowed or Subnorm input)
   //      subnormal/underflowed result fp -> fp:
-  //          - shift left by NF-1+CalcExp - to shift till the biased exponent is 0
+  //          - shift left by NF-1+CalcExp+LeadingZeros - to shift till the biased exponent is 0
   //      ??? -> fp:
   //          - shift left by LeadingZeros - to shift till the result is normalized
   //              - only shift fp -> fp if the initial value is subnormal
@@ -195,7 +195,7 @@ module fcvt import fpu_pkg::*;  #(parameter fpu_t P) (
   //                  - rather have a few and-gates than an extra bit in the priority encoder???
   always_comb
     if (ToInt)                      ShiftAmt = Ce[P.LOGCVTLEN-1:0] & {P.LOGCVTLEN{~Ce[P.NE]}};
-    else if (ResSubnormUf)          ShiftAmt = (P.LOGCVTLEN)'(P.NF-1) + Ce[P.LOGCVTLEN-1:0];
+    else if (ResSubnormUf)          ShiftAmt = (P.LOGCVTLEN)'(P.NF-1) + Ce[P.LOGCVTLEN-1:0] + (P.ZVFBFMIN_SUPPORTED ? LeadingZeros : '0);
     else                            ShiftAmt = LeadingZeros;
 
   ///////////////////////////////////////////////////////////////////////////

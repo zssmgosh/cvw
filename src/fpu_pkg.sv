@@ -60,6 +60,8 @@ typedef struct packed {
   logic         ZFH_SUPPORTED;
   logic         ZFA_SUPPORTED;
   logic         ROUND_TO_ODD_SUPPORTED; // round to odd rounding mode (Frm = 110), used by vfncvt.rod
+  logic         ZVFBFMIN_SUPPORTED; // BF16 format, used by vfcvt
+  logic         ZVFBFWMA_SUPPORTED; // BF16 widening multiply-add, used by vfwmaccbf16
 
 // Integer Divider Configuration
   logic         IDIV_ON_FPU;
@@ -93,6 +95,8 @@ typedef struct packed {
   int         H_NF;
   int         H_BIAS;
   logic [1:0] H_FMT;
+  int         BF16_NF;
+  logic [1:0] BF16_FMT;
 
 // Floating point length FLEN and number of exponent (NE) and fraction (NF) bits
   int         FLEN;

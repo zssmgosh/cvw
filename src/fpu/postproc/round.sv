@@ -18,6 +18,7 @@
 
 module round import fpu_pkg::*;  #(parameter fpu_t P) (
   input  logic [P.FMTBITS-1:0]     OutFmt,             // output format
+  input  logic                     ToBf16,             // BF16 result: computed as a single, rounded BF16_SHIFT bits early
   input  logic [2:0]               Frm,                // rounding mode
   input  logic [1:0]               PostProcSel,        // select the postprocessor output
   input  logic                     Ms,                 // normalized sign
@@ -68,6 +69,11 @@ module round import fpu_pkg::*;  #(parameter fpu_t P) (
   //  half and single will always be smaller than XLEN
   localparam XLENPOS = P.XLEN > P.NF ? 1 : P.XLEN > P.NF1 ? 2 : 3;
 
+  localparam BF16_SHIFT = P.S_NF - P.BF16_NF;
+  logic [P.NORMSHIFTSZ-1:0]        MfAligned;
+  if (P.ZVFBFMIN_SUPPORTED) assign MfAligned = ToBf16 ? {BF16_SHIFT'(0), Mf[P.NORMSHIFTSZ-1:BF16_SHIFT+1], |Mf[BF16_SHIFT:0]} : Mf;
+  else                      assign MfAligned = Mf;
+
   ///////////////////////////////////////////////////////////////////////////////
   // Rounding
   ///////////////////////////////////////////////////////////////////////////////
@@ -114,61 +120,61 @@ module round import fpu_pkg::*;  #(parameter fpu_t P) (
       //      |    NF     |1|1|
       //                     ^    ^ if floating point result
       //                     ^ if not an FMA result
-    if (XLENPOS == 1) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes) |
-                                              (|Mf[P.NORMSHIFTSZ-P.XLEN-2:0]);
+    if (XLENPOS == 1) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:0]);
       //     2: NF > XLEN
-    if (XLENPOS == 2) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF-1] & IntRes) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF-2:0]);
+    if (XLENPOS == 2) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF-1] & IntRes) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF-2:0]);
 
   end else if (P.FPSIZES == 2) begin
       // XLEN is either 64 or 32
       // so half and single are always smaller than XLEN
 
       // 1: XLEN > NF   > NF1
-    if (XLENPOS == 1) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.NF-1] & FpRes & ~OutFmt) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes) |
-                                              (|Mf[P.NORMSHIFTSZ-P.XLEN-2:0]);
+    if (XLENPOS == 1) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.NF-1] & FpRes & ~OutFmt) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:0]);
       // 2: NF   > XLEN > NF1
-    if (XLENPOS == 2) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & ~OutFmt) |
-                                              (|Mf[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF-1] & (IntRes | ~OutFmt)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF-2:0]);
+    if (XLENPOS == 2) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & ~OutFmt) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF-1] & (IntRes | ~OutFmt)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF-2:0]);
       // 3: NF   > NF1  > XLEN
-    if (XLENPOS == 3) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF1-1] & IntRes) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.NF-1] & (~OutFmt | IntRes)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF-2:0]);
+    if (XLENPOS == 3) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF1-1] & IntRes) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.NF-1] & (~OutFmt | IntRes)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF-2:0]);
 
   end else if (P.FPSIZES == 3) begin
       // 1: XLEN > NF   > NF1
-    if (XLENPOS == 1) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.NF2-2:P.NORMSHIFTSZ-P.NF1-1] & FpRes & (OutFmt == P.FMT2)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.NF-1] & FpRes & ~(OutFmt == P.FMT)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes) |
-                                              (|Mf[P.NORMSHIFTSZ-P.XLEN-2:0]);
+    if (XLENPOS == 1) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.NF2-2:P.NORMSHIFTSZ-P.NF1-1] & FpRes & (OutFmt == P.FMT2)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.NF-1] & FpRes & ~(OutFmt == P.FMT)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:0]);
       // 2: NF   > XLEN > NF1
-    if (XLENPOS == 2) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.NF2-2:P.NORMSHIFTSZ-P.NF1-1] & FpRes & (OutFmt == P.FMT2)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & ~(OutFmt == P.FMT)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF-1] & (IntRes | ~(OutFmt == P.FMT))) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF-2:0]);
+    if (XLENPOS == 2) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.NF2-2:P.NORMSHIFTSZ-P.NF1-1] & FpRes & (OutFmt == P.FMT2)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & ~(OutFmt == P.FMT)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF-1] & (IntRes | ~(OutFmt == P.FMT))) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF-2:0]);
       // 3: NF   > NF1  > XLEN
-    if (XLENPOS == 3) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.NF2-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & (OutFmt == P.FMT2)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF1-1] & ((OutFmt == P.FMT2) | IntRes)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.NF-1] & (~(OutFmt == P.FMT) | IntRes)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.NF-2:0]);
+    if (XLENPOS == 3) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.NF2-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & (OutFmt == P.FMT2)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.NF1-1] & ((OutFmt == P.FMT2) | IntRes)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF1-2:P.NORMSHIFTSZ-P.NF-1] & (~(OutFmt == P.FMT) | IntRes)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.NF-2:0]);
 
   end else if (P.FPSIZES == 4) begin
       // Quad precision will always be greater than XLEN
       // 2: NF   > XLEN > NF1
-    if (XLENPOS == 2) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.H_NF-2:P.NORMSHIFTSZ-P.S_NF-1] & FpRes & (OutFmt == P.H_FMT)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.S_NF-2:P.NORMSHIFTSZ-P.D_NF-1] & FpRes & ((OutFmt == P.S_FMT) | (OutFmt == P.H_FMT))) |
-                                              (|Mf[P.NORMSHIFTSZ-P.D_NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & ~(OutFmt == P.Q_FMT)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.Q_NF-1] & (~(OutFmt == P.Q_FMT) | IntRes)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.Q_NF-2:0]);
+    if (XLENPOS == 2) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.H_NF-2:P.NORMSHIFTSZ-P.S_NF-1] & FpRes & (OutFmt == P.H_FMT)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.S_NF-2:P.NORMSHIFTSZ-P.D_NF-1] & FpRes & ((OutFmt == P.S_FMT) | (OutFmt == P.H_FMT))) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.D_NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & ~(OutFmt == P.Q_FMT)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.Q_NF-1] & (~(OutFmt == P.Q_FMT) | IntRes)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.Q_NF-2:0]);
       // 3: NF   > NF1  > XLEN
       // The extra XLEN bit will be ored later when calculating the final sticky bit - the ufplus1 not needed for integer
-    if (XLENPOS == 3) assign NormSticky = (|Mf[P.NORMSHIFTSZ-P.H_NF-2:P.NORMSHIFTSZ-P.S_NF-1] & FpRes & (OutFmt == P.H_FMT)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.S_NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & ((OutFmt == P.S_FMT) | (OutFmt == P.H_FMT))) |
-                                              (|Mf[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.D_NF-1] & ((OutFmt == P.S_FMT) | (OutFmt == P.H_FMT) | IntRes)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.D_NF-2:P.NORMSHIFTSZ-P.Q_NF-1] & (~(OutFmt == P.Q_FMT) | IntRes)) |
-                                              (|Mf[P.NORMSHIFTSZ-P.Q_NF-2:0]);
+    if (XLENPOS == 3) assign NormSticky = (|MfAligned[P.NORMSHIFTSZ-P.H_NF-2:P.NORMSHIFTSZ-P.S_NF-1] & FpRes & (OutFmt == P.H_FMT)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.S_NF-2:P.NORMSHIFTSZ-P.XLEN-1] & FpRes & ((OutFmt == P.S_FMT) | (OutFmt == P.H_FMT))) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.XLEN-2:P.NORMSHIFTSZ-P.D_NF-1] & ((OutFmt == P.S_FMT) | (OutFmt == P.H_FMT) | IntRes)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.D_NF-2:P.NORMSHIFTSZ-P.Q_NF-1] & (~(OutFmt == P.Q_FMT) | IntRes)) |
+                                              (|MfAligned[P.NORMSHIFTSZ-P.Q_NF-2:0]);
 
   end
 
@@ -179,32 +185,32 @@ module round import fpu_pkg::*;  #(parameter fpu_t P) (
   // determine round and LSB of the rounded value
   //      - underflow round bit is used to determine the underflow flag
   if (P.FPSIZES == 1) begin
-    assign FpGuard  = Mf[P.NORMSHIFTSZ-P.NF-1];
-    assign FpLsbRes = Mf[P.NORMSHIFTSZ-P.NF];
-    assign FpRound  = Mf[P.NORMSHIFTSZ-P.NF-2];
+    assign FpGuard  = MfAligned[P.NORMSHIFTSZ-P.NF-1];
+    assign FpLsbRes = MfAligned[P.NORMSHIFTSZ-P.NF];
+    assign FpRound  = MfAligned[P.NORMSHIFTSZ-P.NF-2];
 
   end else if (P.FPSIZES == 2) begin
-    assign FpGuard  = OutFmt ? Mf[P.NORMSHIFTSZ-P.NF-1] : Mf[P.NORMSHIFTSZ-P.NF1-1];
-    assign FpLsbRes = OutFmt ? Mf[P.NORMSHIFTSZ-P.NF] : Mf[P.NORMSHIFTSZ-P.NF1];
-    assign FpRound  = OutFmt ? Mf[P.NORMSHIFTSZ-P.NF-2] : Mf[P.NORMSHIFTSZ-P.NF1-2];
+    assign FpGuard  = OutFmt ? MfAligned[P.NORMSHIFTSZ-P.NF-1] : MfAligned[P.NORMSHIFTSZ-P.NF1-1];
+    assign FpLsbRes = OutFmt ? MfAligned[P.NORMSHIFTSZ-P.NF] : MfAligned[P.NORMSHIFTSZ-P.NF1];
+    assign FpRound  = OutFmt ? MfAligned[P.NORMSHIFTSZ-P.NF-2] : MfAligned[P.NORMSHIFTSZ-P.NF1-2];
 
   end else if (P.FPSIZES == 3) begin
     always_comb
       case (OutFmt)
         P.FMT: begin
-          FpGuard  = Mf[P.NORMSHIFTSZ-P.NF-1];
-          FpLsbRes = Mf[P.NORMSHIFTSZ-P.NF];
-          FpRound  = Mf[P.NORMSHIFTSZ-P.NF-2];
+          FpGuard  = MfAligned[P.NORMSHIFTSZ-P.NF-1];
+          FpLsbRes = MfAligned[P.NORMSHIFTSZ-P.NF];
+          FpRound  = MfAligned[P.NORMSHIFTSZ-P.NF-2];
         end
         P.FMT1: begin
-          FpGuard  = Mf[P.NORMSHIFTSZ-P.NF1-1];
-          FpLsbRes = Mf[P.NORMSHIFTSZ-P.NF1];
-          FpRound  = Mf[P.NORMSHIFTSZ-P.NF1-2];
+          FpGuard  = MfAligned[P.NORMSHIFTSZ-P.NF1-1];
+          FpLsbRes = MfAligned[P.NORMSHIFTSZ-P.NF1];
+          FpRound  = MfAligned[P.NORMSHIFTSZ-P.NF1-2];
         end
         P.FMT2: begin
-          FpGuard  = Mf[P.NORMSHIFTSZ-P.NF2-1];
-          FpLsbRes = Mf[P.NORMSHIFTSZ-P.NF2];
-          FpRound  = Mf[P.NORMSHIFTSZ-P.NF2-2];
+          FpGuard  = MfAligned[P.NORMSHIFTSZ-P.NF2-1];
+          FpLsbRes = MfAligned[P.NORMSHIFTSZ-P.NF2];
+          FpRound  = MfAligned[P.NORMSHIFTSZ-P.NF2-2];
         end
         default: begin
           FpGuard  = 1'bx;
@@ -216,24 +222,24 @@ module round import fpu_pkg::*;  #(parameter fpu_t P) (
     always_comb
       case (OutFmt)
         P.Q_FMT: begin
-          FpGuard  = Mf[P.NORMSHIFTSZ-P.Q_NF-1];
-          FpLsbRes = Mf[P.NORMSHIFTSZ-P.Q_NF];
-          FpRound  = Mf[P.NORMSHIFTSZ-P.Q_NF-2];
+          FpGuard  = MfAligned[P.NORMSHIFTSZ-P.Q_NF-1];
+          FpLsbRes = MfAligned[P.NORMSHIFTSZ-P.Q_NF];
+          FpRound  = MfAligned[P.NORMSHIFTSZ-P.Q_NF-2];
         end
         P.D_FMT: begin
-          FpGuard  = Mf[P.NORMSHIFTSZ-P.D_NF-1];
-          FpLsbRes = Mf[P.NORMSHIFTSZ-P.D_NF];
-          FpRound  = Mf[P.NORMSHIFTSZ-P.D_NF-2];
+          FpGuard  = MfAligned[P.NORMSHIFTSZ-P.D_NF-1];
+          FpLsbRes = MfAligned[P.NORMSHIFTSZ-P.D_NF];
+          FpRound  = MfAligned[P.NORMSHIFTSZ-P.D_NF-2];
         end
         P.S_FMT: begin
-          FpGuard  = Mf[P.NORMSHIFTSZ-P.S_NF-1];
-          FpLsbRes = Mf[P.NORMSHIFTSZ-P.S_NF];
-          FpRound  = Mf[P.NORMSHIFTSZ-P.S_NF-2];
+          FpGuard  = MfAligned[P.NORMSHIFTSZ-P.S_NF-1];
+          FpLsbRes = MfAligned[P.NORMSHIFTSZ-P.S_NF];
+          FpRound  = MfAligned[P.NORMSHIFTSZ-P.S_NF-2];
         end
         P.H_FMT: begin
-          FpGuard  = Mf[P.NORMSHIFTSZ-P.H_NF-1];
-          FpLsbRes = Mf[P.NORMSHIFTSZ-P.H_NF];
-          FpRound  = Mf[P.NORMSHIFTSZ-P.H_NF-2];
+          FpGuard  = MfAligned[P.NORMSHIFTSZ-P.H_NF-1];
+          FpLsbRes = MfAligned[P.NORMSHIFTSZ-P.H_NF];
+          FpRound  = MfAligned[P.NORMSHIFTSZ-P.H_NF-2];
         end
           endcase
   end
@@ -303,7 +309,8 @@ module round import fpu_pkg::*;  #(parameter fpu_t P) (
 
   // round the result
   //      - if the fraction overflows one should be added to the exponent
-  assign {FullRe, Rf} = {Me, RoundFrac} + RoundAdd;
+  if (P.ZVFBFMIN_SUPPORTED) assign {FullRe, Rf} = {Me, RoundFrac} + (ToBf16 ? RoundAdd << BF16_SHIFT : RoundAdd);
+  else                      assign {FullRe, Rf} = {Me, RoundFrac} + RoundAdd;
   assign Re           = FullRe[P.NE-1:0];
 
 endmodule

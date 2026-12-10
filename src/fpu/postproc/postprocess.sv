@@ -97,6 +97,8 @@ module postprocess import fpu_pkg::*;  #(parameter fpu_t P) (
   logic                        Signed;               // is the operation with a signed integer?
   logic                        IntToFp;              // is the operation an int->fp conversion?
   logic                        CvtOp;                // conversion operation
+  logic                        ToBf16;               // fp -> BF16 conversion (computed as single precision)
+  logic [P.FLEN-1:0]           PostProcResFull;      // result before the BF16 trim
   logic                        FmaOp;                // fma operation
   logic                        DivOp;                // divider operation
   logic                        InfIn;                // are any of the inputs infinity
@@ -123,10 +125,11 @@ module postprocess import fpu_pkg::*;  #(parameter fpu_t P) (
   // choose the output format depending on the operation
   //      - fp -> fp: OpCtrl contains the precision of the output
   //      - otherwise: Fmt contains the precision of the output
+  assign ToBf16 = P.ZVFBFMIN_SUPPORTED & CvtOp & ~IntToFp & ~ToInt & (OpCtrl[1:0] == P.BF16_FMT);
   if (P.FPSIZES == 2)
     assign OutFmt = IntToFp | ~CvtOp ? Fmt : (OpCtrl[1:0] == P.FMT);
   else if (P.FPSIZES == 3 | P.FPSIZES == 4)
-    assign OutFmt = IntToFp | ~CvtOp ? Fmt : OpCtrl[1:0];
+    assign OutFmt = IntToFp | ~CvtOp ? Fmt : ToBf16 ? P.S_FMT : OpCtrl[1:0];
   else assign OutFmt = 0; // FPSIZES = 1
 
   ///////////////////////////////////////////////////////////////////////////////
@@ -183,7 +186,7 @@ module postprocess import fpu_pkg::*;  #(parameter fpu_t P) (
   // calculate result sign used in rounding unit
   roundsign roundsign(.FmaOp, .DivOp, .CvtOp, .Sqrt, .FmaSs, .Xs, .Ys, .CvtCs, .Ms);
 
-  round #(P) rounder(.OutFmt, .Frm, .FmaASticky, .Plus1, .PostProcSel, .CvtCe, .Ue,
+  round #(P) rounder(.OutFmt, .ToBf16, .Frm, .FmaASticky, .Plus1, .PostProcSel, .CvtCe, .Ue,
       .Ms, .FmaMe, .FmaOp, .CvtOp, .CvtResSubnormUf, .Mf, .ToInt,  .CvtResUf,
       .DivSticky, .DivOp, .UfPlus1, .FullRe, .Rf, .Re, .Sticky, .Round, .Guard, .Me);
 
@@ -211,8 +214,11 @@ module postprocess import fpu_pkg::*;  #(parameter fpu_t P) (
   negateintres #(P) negateintres(.Xs, .Shifted, .Signed, .Int64, .Plus1, .CvtNegResMsbs, .CvtNegRes);
 
   specialcase #(P) specialcase(.Xs, .Xm, .Ym, .Zm, .XZero, .IntInvalid,
-      .IntZero, .Frm, .OutFmt, .XNaN, .YNaN, .ZNaN, .CvtResUf,
+      .IntZero, .Frm, .OutFmt, .ToBf16, .XNaN, .YNaN, .ZNaN, .CvtResUf,
       .NaNIn, .IntToFp, .Int64, .Signed, .Zfa, .CvtOp, .FmaOp, .Plus1, .Invalid, .Overflow, .InfIn, .CvtNegRes,
-      .XInf, .YInf, .DivOp, .DivByZero, .FullRe, .CvtCe, .Rs, .Re, .Rf, .PostProcRes, .FCvtIntRes);
+      .XInf, .YInf, .DivOp, .DivByZero, .FullRe, .CvtCe, .Rs, .Re, .Rf, .PostProcRes(PostProcResFull), .FCvtIntRes);
+
+  if (P.ZVFBFMIN_SUPPORTED) assign PostProcRes = ToBf16 ? {{(P.FLEN-P.S_LEN+P.S_NF-P.BF16_NF){1'b1}}, PostProcResFull[P.S_LEN-1:P.S_NF-P.BF16_NF]} : PostProcResFull;
+  else                      assign PostProcRes = PostProcResFull;
 
 endmodule

@@ -271,6 +271,8 @@ typedef struct packed {
   logic         VF_SUPPORTED;
   logic         ZVFHMIN_SUPPORTED;
   logic         ZVFH_SUPPORTED;
+  logic         ZVFBFMIN_SUPPORTED;
+  logic         ZVFBFWMA_SUPPORTED;
   logic         I_SUPPORTED;
   logic         M_SUPPORTED;
   logic         Q_SUPPORTED;

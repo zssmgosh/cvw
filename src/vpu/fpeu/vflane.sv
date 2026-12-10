@@ -25,6 +25,7 @@ module vflane import cvw::*, fpu_pkg::*; #(parameter cvw_t P, parameter fpu_t FP
   input  logic                           CmpOpE, SgnOpE, ClassOpE, RecOpE,  // functional unit
   input  logic [2:0]                     OpCtrlE,                           // operation control
   input  logic                           ToIntE,                            // convert unit: is fp->int
+  input  logic                           Bf16E,                             // 16-bit elements are BF16, not FP16 (handled as single)
   input  logic                           VReductionE,                       // reduction element: accumulator replaces Z (FMA) or Y (compare)
   input  logic                           VReductionStartE,                  // first element of a reduction: use Z rather than the accumulator
   input  logic [2:0]                     FrmE,                              // rounding mode
@@ -41,6 +42,7 @@ module vflane import cvw::*, fpu_pkg::*; #(parameter cvw_t P, parameter fpu_t FP
   logic                 FmaAddSubE;                                  // OpCtrl == 110 (add) or 111 (sub)
   logic                 FmaMulE;                                     // OpCtrl == 100 (mul)
   logic                 IntToFpE, FpToIntE, FtoFE;                   // convert type
+  logic                 ToBf16E;                                     // convert narrows to BF16
   logic                 RedFmaE, RedCmpE;                            // reduction using the FMA or compare unit
   logic                 CmpNeE;                                      // not equal compare
 
@@ -49,26 +51,36 @@ module vflane import cvw::*, fpu_pkg::*; #(parameter cvw_t P, parameter fpu_t FP
   assign IntToFpE   = CvtOpE & OpCtrlE[2];
   assign FpToIntE   = CvtOpE & ToIntE;
   assign FtoFE      = CvtOpE & ~ToIntE & ~OpCtrlE[2];
+  assign ToBf16E    = FP.ZVFBFMIN_SUPPORTED & Bf16E & (VdEEWE == 3'b001);
   assign RedFmaE    = R & VReductionE & FmaOpE;
   assign RedCmpE    = R & VReductionE & CmpOpE;
   assign CmpNeE     = CmpOpE & (OpCtrlE == 3'b111);
 
   if (P.ZVFH_SUPPORTED | P.ZVFHMIN_SUPPORTED) begin
-    assign Vs2Fmt = (Vs2EEWE == 3'b001) ? FP.H_FMT : (Vs2EEWE == 3'b011) ? FP.D_FMT : FP.S_FMT;
-    assign Vs1Fmt = (Vs1EEWE == 3'b001) ? FP.H_FMT : (Vs1EEWE == 3'b011) ? FP.D_FMT : FP.S_FMT;
-    assign OutFmt = (VdEEWE == 3'b001) ? FP.H_FMT : (VdEEWE == 3'b011) ? FP.D_FMT : FP.S_FMT;
+    assign Vs2Fmt = (Vs2EEWE == 3'b001 & ~Bf16E) ? FP.H_FMT : (Vs2EEWE == 3'b011) ? FP.D_FMT : FP.S_FMT;
+    assign Vs1Fmt = (Vs1EEWE == 3'b001 & ~Bf16E) ? FP.H_FMT : (Vs1EEWE == 3'b011) ? FP.D_FMT : FP.S_FMT;
+    assign OutFmt = (VdEEWE == 3'b001 & ~Bf16E) ? FP.H_FMT : (VdEEWE == 3'b011) ? FP.D_FMT : FP.S_FMT;
   end else begin
     assign Vs2Fmt = (Vs2EEWE == 3'b011) ? FP.D_FMT : FP.S_FMT;
     assign Vs1Fmt = (Vs1EEWE == 3'b011) ? FP.D_FMT : FP.S_FMT;
     assign OutFmt = (VdEEWE  == 3'b011) ? FP.D_FMT : FP.S_FMT;
   end
 
+  logic [P.ELEN-1:0]    Vs2PromotedE, Vs1PromotedE;
+  if (FP.ZVFBFMIN_SUPPORTED) begin
+    assign Vs2PromotedE = (Bf16E & Vs2EEWE == 3'b001) ? P.ELEN'({Vs2E[15:0], 16'b0}) : Vs2E;
+    assign Vs1PromotedE = (Bf16E & Vs1EEWE == 3'b001) ? P.ELEN'({Vs1E[15:0], 16'b0}) : Vs1E;
+  end else begin
+    assign Vs2PromotedE = Vs2E;
+    assign Vs1PromotedE = Vs1E;
+  end
+
   always_comb
     case (OperandOrderE)
-      2'b00:   begin X = Vs2E; Y = Vs1E; Z = VdE;  XFmt = Vs2Fmt; YSrcFmt = Vs1Fmt; ZSrcFmt = OutFmt; end
-      2'b01:   begin X = Vs1E; Y = Vs2E; Z = VdE;  XFmt = Vs1Fmt; YSrcFmt = Vs2Fmt; ZSrcFmt = OutFmt; end
-      2'b10:   begin X = Vs1E; Y = VdE;  Z = Vs2E; XFmt = Vs1Fmt; YSrcFmt = OutFmt; ZSrcFmt = Vs2Fmt; end
-      default: begin X = Vs2E; Y = Vs1E; Z = Vs1E; XFmt = Vs2Fmt; YSrcFmt = Vs1Fmt; ZSrcFmt = Vs1Fmt; end
+      2'b00:   begin X = Vs2PromotedE; Y = Vs1PromotedE; Z = VdE;  XFmt = Vs2Fmt; YSrcFmt = Vs1Fmt; ZSrcFmt = OutFmt; end
+      2'b01:   begin X = Vs1PromotedE; Y = Vs2PromotedE; Z = VdE;  XFmt = Vs1Fmt; YSrcFmt = Vs2Fmt; ZSrcFmt = OutFmt; end
+      2'b10:   begin X = Vs1PromotedE; Y = VdE;  Z = Vs2PromotedE; XFmt = Vs1Fmt; YSrcFmt = OutFmt; ZSrcFmt = Vs2Fmt; end
+      default: begin X = Vs2PromotedE; Y = Vs1PromotedE; Z = Vs1PromotedE; XFmt = Vs2Fmt; YSrcFmt = Vs1Fmt; ZSrcFmt = Vs1Fmt; end
     endcase
 
   assign YFmt = (FmaAddSubE | RedCmpE) ? OutFmt : YSrcFmt;
@@ -209,7 +221,7 @@ module vflane import cvw::*, fpu_pkg::*; #(parameter cvw_t P, parameter fpu_t FP
   logic [FP.CVTLEN-1:0]    CvtLzcInE;
 
   // OpCtrl[1:0] interpreted as Fmt for fp->fp conversion
-  assign VfcvtOpCtrlE = FtoFE ? {1'b0, OutFmt} : OpCtrlE;
+  assign VfcvtOpCtrlE = FtoFE ? {1'b0, ToBf16E ? FP.BF16_FMT : 2'(OutFmt)} : OpCtrlE;
 
   fcvt #(FP) fcvt (
     .Xs(XsE), .Xe(XeE), .Xm(XmE), .Int(X[P.ELEN-1:0]), .OpCtrl(VfcvtOpCtrlE),
