@@ -245,8 +245,10 @@ module specialcase import fpu_pkg::*;  #(parameter fpu_t P) (
 
   localparam BF16_SHIFT = P.S_NF - P.BF16_NF;
   logic [P.FLEN-1:0] Bf16UfRes;
-  if (P.ZVFBFMIN_SUPPORTED) assign Bf16UfRes = {UfRes[P.FLEN-1:P.S_LEN-1], (P.S_LEN-BF16_SHIFT-2)'(0), UfRes[0], BF16_SHIFT'(0)};
-  else                      assign Bf16UfRes = UfRes;
+  if (P.ZVFBFMIN_SUPPORTED)
+    assign Bf16UfRes = {UfRes[P.FLEN-1:P.S_LEN-1], (P.S_LEN-BF16_SHIFT-2)'(0), UfRes[0], BF16_SHIFT'(0)};
+  else
+    assign Bf16UfRes = UfRes;
 
   // output infinity with result sign if divide by zero
   if (P.IEEE754)

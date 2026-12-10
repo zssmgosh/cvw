@@ -71,8 +71,10 @@ module round import fpu_pkg::*;  #(parameter fpu_t P) (
 
   localparam BF16_SHIFT = P.S_NF - P.BF16_NF;
   logic [P.NORMSHIFTSZ-1:0]        MfAligned;
-  if (P.ZVFBFMIN_SUPPORTED) assign MfAligned = ToBf16 ? {BF16_SHIFT'(0), Mf[P.NORMSHIFTSZ-1:BF16_SHIFT+1], |Mf[BF16_SHIFT:0]} : Mf;
-  else                      assign MfAligned = Mf;
+  if (P.ZVFBFMIN_SUPPORTED)
+    assign MfAligned = ToBf16 ? {BF16_SHIFT'(0), Mf[P.NORMSHIFTSZ-1:BF16_SHIFT+1], |Mf[BF16_SHIFT:0]} : Mf;
+  else
+    assign MfAligned = Mf;
 
   ///////////////////////////////////////////////////////////////////////////////
   // Rounding
@@ -309,8 +311,10 @@ module round import fpu_pkg::*;  #(parameter fpu_t P) (
 
   // round the result
   //      - if the fraction overflows one should be added to the exponent
-  if (P.ZVFBFMIN_SUPPORTED) assign {FullRe, Rf} = {Me, RoundFrac} + (ToBf16 ? RoundAdd << BF16_SHIFT : RoundAdd);
-  else                      assign {FullRe, Rf} = {Me, RoundFrac} + RoundAdd;
+  if (P.ZVFBFMIN_SUPPORTED)
+    assign {FullRe, Rf} = {Me, RoundFrac} + (ToBf16 ? RoundAdd << BF16_SHIFT : RoundAdd);
+  else
+    assign {FullRe, Rf} = {Me, RoundFrac} + RoundAdd;
   assign Re           = FullRe[P.NE-1:0];
 
 endmodule

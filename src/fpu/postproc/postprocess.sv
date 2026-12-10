@@ -218,7 +218,9 @@ module postprocess import fpu_pkg::*;  #(parameter fpu_t P) (
       .NaNIn, .IntToFp, .Int64, .Signed, .Zfa, .CvtOp, .FmaOp, .Plus1, .Invalid, .Overflow, .InfIn, .CvtNegRes,
       .XInf, .YInf, .DivOp, .DivByZero, .FullRe, .CvtCe, .Rs, .Re, .Rf, .PostProcRes(PostProcResFull), .FCvtIntRes);
 
-  if (P.ZVFBFMIN_SUPPORTED) assign PostProcRes = ToBf16 ? {{(P.FLEN-P.S_LEN+P.S_NF-P.BF16_NF){1'b1}}, PostProcResFull[P.S_LEN-1:P.S_NF-P.BF16_NF]} : PostProcResFull;
-  else                      assign PostProcRes = PostProcResFull;
+  if (P.ZVFBFMIN_SUPPORTED)
+    assign PostProcRes = ToBf16 ? {{(P.FLEN-P.S_LEN+P.S_NF-P.BF16_NF){1'b1}}, PostProcResFull[P.S_LEN-1:P.S_NF-P.BF16_NF]} : PostProcResFull;
+  else
+    assign PostProcRes = PostProcResFull;
 
 endmodule
